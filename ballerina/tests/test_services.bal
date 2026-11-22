@@ -72,6 +72,14 @@ service /llm on new http:Listener(8080) {
                         "generate() must forward the configured reasoning effort");
                 return getGenerateResultToolResponse("{\"result\": 7}");
             }
+            if initialText.startsWith("TRIGGER_GEN_OPTIONS_SENT") {
+                check assertRequestOptionsSent(payload);
+                return getGenerateResultToolResponse("{\"result\": 7}");
+            }
+            if initialText.startsWith("TRIGGER_GEN_OPTIONS_OMITTED") {
+                check assertRequestOptionsOmitted(payload);
+                return getGenerateResultToolResponse("{\"result\": 7}");
+            }
             if initialText.startsWith("TRIGGER_GEN_CONNECTION_ERROR") {
                 return error("Simulated upstream failure");
             }
@@ -117,6 +125,14 @@ service /llm on new http:Listener(8080) {
         }
 
         // Error/edge-case triggers keyed on the user content.
+        if userContent.startsWith("TRIGGER_OPTIONS_SENT") {
+            check assertRequestOptionsSent(payload);
+            return getChatCompletionsSimpleChatResponse(userContent);
+        }
+        if userContent.startsWith("TRIGGER_OPTIONS_OMITTED") {
+            check assertRequestOptionsOmitted(payload);
+            return getChatCompletionsSimpleChatResponse(userContent);
+        }
         if userContent.startsWith("TRIGGER_CONNECTION_ERROR") {
             return error("Simulated upstream failure");
         }
@@ -239,6 +255,14 @@ service /llm on new http:Listener(8080) {
                         "generate() must forward the configured reasoning effort");
                 return getResponsesGenerateResultResponse("{\"result\": 7}");
             }
+            if initialText.startsWith("TRIGGER_GEN_OPTIONS_SENT") {
+                check assertRequestOptionsSent(payload);
+                return getResponsesGenerateResultResponse("{\"result\": 7}");
+            }
+            if initialText.startsWith("TRIGGER_GEN_OPTIONS_OMITTED") {
+                check assertRequestOptionsOmitted(payload);
+                return getResponsesGenerateResultResponse("{\"result\": 7}");
+            }
             if initialText.startsWith("TRIGGER_GEN_CONNECTION_ERROR") {
                 return error("Simulated upstream failure");
             }
@@ -266,6 +290,14 @@ service /llm on new http:Listener(8080) {
         }
 
         // Error/status triggers keyed on the user content.
+        if initialText.startsWith("TRIGGER_OPTIONS_SENT") {
+            check assertRequestOptionsSent(payload);
+            return getTestResponsesApiChatResponse(initialText);
+        }
+        if initialText.startsWith("TRIGGER_OPTIONS_OMITTED") {
+            check assertRequestOptionsOmitted(payload);
+            return getTestResponsesApiChatResponse(initialText);
+        }
         if initialText.startsWith("TRIGGER_CONNECTION_ERROR") {
             return error("Simulated upstream failure");
         }

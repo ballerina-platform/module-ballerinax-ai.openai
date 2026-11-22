@@ -111,6 +111,44 @@ public enum ReasoningEffort {
     XHIGH = "xhigh"
 }
 
+# How long OpenAI keeps a cached prompt prefix active, for models before `gpt-5.6`.
+# Prompt caching applies automatically to prompts of 1024 tokens or more; this setting controls how long a
+# cached prefix stays available for reuse. OpenAI accepts only `EXTENDED` for `gpt-5.5` and `gpt-5.5-pro`.
+# For `gpt-5.6` and later models, use `PromptCacheTtl` instead.
+@display {label: "Prompt Cache Retention"}
+public enum PromptCacheRetention {
+    # Cached prefixes are kept in memory, typically for 5 to 10 minutes of inactivity and at most one hour.
+    # This is the OpenAI default.
+    IN_MEMORY = "in_memory",
+    # Extended prompt caching: cached prefixes are kept for up to 24 hours.
+    EXTENDED = "24h"
+}
+
+# How long a cached prompt prefix stays available, for `gpt-5.6` and later models (`prompt_cache_options.ttl`).
+@display {label: "Prompt Cache TTL"}
+public enum PromptCacheTtl {
+    # Cached prefixes are kept for 30 minutes. This is the OpenAI default.
+    THIRTY_MINUTES = "30m",
+    # Cached prefixes are kept for 12 hours. Supported on the Responses API only.
+    TWELVE_HOURS = "12h"
+}
+
+# The processing tier used to serve a request.
+@display {label: "Service Tier"}
+public enum ServiceTier {
+    # Use the service tier configured in the OpenAI project settings (OpenAI's default behaviour).
+    AUTO = "auto",
+    # Standard pricing and performance.
+    DEFAULT = "default",
+    # Lower cost in exchange for slower responses and occasional unavailability.
+    # Consider a longer `timeout` and a `retryConfig` with this tier.
+    FLEX = "flex",
+    # Use the Scale Tier capacity purchased for the project.
+    SCALE = "scale",
+    # Faster, more consistent processing at a higher price.
+    PRIORITY = "priority"
+}
+
 # Model types for OpenAI
 @display {label: "OpenAI Model Names"}
 public enum OPEN_AI_MODEL_NAMES {
