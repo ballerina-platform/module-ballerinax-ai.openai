@@ -13,6 +13,10 @@ This file documents all significant changes made to the Ballerina ai.openai pack
 - [Add the GPT-6 models to `OPEN_AI_MODEL_NAMES`: `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6.1-terra`](https://github.com/wso2/product-ballerina-integrator/issues/2457)
 - [Return an `ai:Error` before the request when tools (including `generate()`) are used on the Chat Completions API with a model that does not allow it there: `gpt-6-astra`, `gpt-6.1-sol` and `gpt-6.1-terra` require the Responses API, and the `gpt-5.6` family (`gpt-5.6`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`), `gpt-6-sol` and `gpt-6-luna` require `reasoningEffort = NONE`](https://github.com/wso2/product-ballerina-integrator/issues/2457)
 - [Return an `ai:Error` at initialization when a Responses-only model (`gpt-5.2-pro`, `gpt-5.3-codex`, `gpt-5.4-pro`, `gpt-5.5-pro`) is used with `apiType = CHAT_COMPLETIONS`, instead of failing with a 404 on the first call](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+- [Add `chatAsStream`, which streams the model's answer as normalized `ai:ChatMessageChunk` values - `role` on every chunk, plus text, reasoning and tool-call fragments and a finish reason - over the Chat Completions or the Responses API, selected by `apiType`](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+- [Add `generateAsStream`, which streams the generated answer as `string` fragments; structured output has no valid intermediate state, so use `generate` for that](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+- [Streaming requests reach OpenAI under the caller's full `ConnectionConfig`, so a proxy or a custom truststore applies to `chatAsStream` exactly as it does to `chat`](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+- [Streaming calls open an observability chat span, closed when the stream ends, carrying the finish reason and token usage as the non-streaming calls do](https://github.com/wso2/product-ballerina-integrator/issues/2457)
 
 ### Removed
 - Remove the models OpenAI shut down on 2026-12-11 from `OPEN_AI_MODEL_NAMES`: `o3`, `o3-pro`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano` and `gpt-5-pro`
@@ -38,6 +42,15 @@ This file documents all significant changes made to the Ballerina ai.openai pack
 - [`apiType` now defaults to `CHAT_COMPLETIONS`; the Responses API is opt-in](https://github.com/wso2/product-ballerina-integrator/issues/2457)
 - [Passing `stop` with `apiType = RESPONSES` now returns an `ai:Error` instead of being silently dropped, as the Responses API has no stop-sequence parameter](https://github.com/wso2/product-ballerina-integrator/issues/2457)
 - [`generate()` now applies `reasoningEffort` on both the Chat Completions and the Responses API, matching `chat()`](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+
+### Fixed
+- [A streaming request rejected by OpenAI now returns the API's own message and status instead of an opaque "failed to open the stream" error](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+- [A malformed frame, an `{"error": ...}` frame, a Responses `error` event, or a `response.failed` event now fails the stream instead of ending it silently and handing the caller a truncated answer as if it were complete](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+- [Tool calls streamed over the Responses API now carry the dense, 0-based `index` the Chat Completions path produces, rather than the Responses output-item index, which also counts reasoning and message items](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+- [A completed Responses stream that produced tool calls now reports the `tool_calls` finish reason, matching the Chat Completions path](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+- [`generate()` on the Responses API now reports a failed, cancelled or truncated response for what it is, instead of reporting that the model had no relevant response](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+- [Tool results are paired with the assistant tool call they answer through the ids actually issued, so a call and its result no longer drift apart when only one of them carries an id](https://github.com/wso2/product-ballerina-integrator/issues/2457)
+- [`temperature` is sent only when the caller sets one, instead of putting an explicit `null` on the wire](https://github.com/wso2/product-ballerina-integrator/issues/2457)
 
 ## [1.2.1] - 2025-07-27
 

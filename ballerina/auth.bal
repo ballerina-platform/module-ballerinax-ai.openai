@@ -91,7 +91,30 @@ public type WorkloadIdentityConfig record {|
 public type AuthConfig ApiKeyConfig|WorkloadIdentityConfig|http:BearerTokenConfig|string;
 
 # A client of one of the OpenAI connectors.
-type ConnectorClient chat:Client|responses:Client|embeddings:Client;
+type ConnectorClient chat:Client|responses:Client|embeddings:Client|ModelClients;
+
+# The clients of a model provider, created together for one access token: the generated connector client for the
+# API the provider uses, and the raw HTTP client for its streaming endpoint. Creating them together lets a model
+# provider with Workload Identity Federation exchange its identity token once for both `chat` and `chatAsStream`.
+isolated class ModelClients {
+    private final chat:Client|responses:Client apiClient;
+    private final http:Client streamClient;
+
+    isolated function init(chat:Client|responses:Client apiClient, http:Client streamClient) {
+        self.apiClient = apiClient;
+        self.streamClient = streamClient;
+    }
+
+    # Returns the generated connector client.
+    #
+    # + return - The `chat:Client` or `responses:Client`
+    isolated function getApiClient() returns chat:Client|responses:Client => self.apiClient;
+
+    # Returns the raw HTTP client for the streaming endpoint.
+    #
+    # + return - The streaming client
+    isolated function getStreamClient() returns http:Client => self.streamClient;
+}
 
 # Creates a connector client that sends the given token in the `Authorization: Bearer` header.
 type ClientFactory isolated function (string token) returns ConnectorClient|ai:Error;
