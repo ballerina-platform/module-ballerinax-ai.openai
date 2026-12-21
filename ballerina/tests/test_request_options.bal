@@ -19,20 +19,18 @@ import ballerina/test;
 import ballerinax/openai.chat;
 import ballerinax/openai.responses;
 
-const decimal TEST_TOP_P = 0.9;
 const TEST_PROMPT_CACHE_KEY = "test-agent-v1";
 const TEST_SAFETY_IDENTIFIER = "user-7f3a9c";
 
 final string[] & readonly REQUEST_OPTION_KEYS =
-    ["top_p", "service_tier", "prompt_cache_key", "prompt_cache_retention", "prompt_cache_options",
-        "safety_identifier"];
+    ["service_tier", "prompt_cache_key", "prompt_cache_retention", "prompt_cache_options", "safety_identifier"];
 
 final ModelProvider chatOptionsProvider = check new (API_KEY, GPT_4_1, SERVICE_URL,
-    topP = TEST_TOP_P, serviceTier = FLEX, promptCacheKey = TEST_PROMPT_CACHE_KEY,
+    serviceTier = FLEX, promptCacheKey = TEST_PROMPT_CACHE_KEY,
     promptCacheRetention = EXTENDED, promptCacheTtl = THIRTY_MINUTES, safetyIdentifier = TEST_SAFETY_IDENTIFIER);
 
 final ModelProvider responsesOptionsProvider = check new (API_KEY, GPT_4_1, SERVICE_URL, apiType = RESPONSES,
-    topP = TEST_TOP_P, serviceTier = FLEX, promptCacheKey = TEST_PROMPT_CACHE_KEY,
+    serviceTier = FLEX, promptCacheKey = TEST_PROMPT_CACHE_KEY,
     promptCacheRetention = EXTENDED, promptCacheTtl = THIRTY_MINUTES, safetyIdentifier = TEST_SAFETY_IDENTIFIER);
 
 final ModelProvider responsesNoOptionsProvider = check new (API_KEY, GPT_4_1, SERVICE_URL, apiType = RESPONSES);
@@ -42,8 +40,6 @@ final ModelProvider responsesNoOptionsProvider = check new (API_KEY, GPT_4_1, SE
 # + payload - The request body received by the mock service
 # + return - An error if the payload cannot be read
 isolated function assertRequestOptionsSent(json payload) returns error? {
-    decimal topP = check (check payload.top_p).cloneWithType();
-    test:assertEquals(topP, TEST_TOP_P, "'top_p' must be sent when 'topP' is configured");
     test:assertEquals(check payload.service_tier, "flex", "'service_tier' must be sent when configured");
     test:assertEquals(check payload.prompt_cache_key, TEST_PROMPT_CACHE_KEY,
             "'prompt_cache_key' must be sent when configured");
@@ -126,37 +122,22 @@ function testResponsesGenerateOmitsUnsetRequestOptions() returns ai:Error? {
 
 @test:Config
 function testBuildRequestOptionsAcceptsBoundaryValues() returns ai:Error? {
-    RequestOptions lower = check buildRequestOptions(0, (), (), (), (), ());
-    test:assertEquals(lower.topP, 0d);
-    RequestOptions upper = check buildRequestOptions(1, (), (), (), (), ());
-    test:assertEquals(upper.topP, 1d);
     string maxLengthId = string:'join("", ...from int _ in 0 ..< 128 select "a");
-    RequestOptions withId = check buildRequestOptions((), (), (), (), (), maxLengthId);
+    RequestOptions withId = check buildRequestOptions((), (), (), (), maxLengthId);
     test:assertEquals(withId.safetyIdentifier, maxLengthId);
 }
 
 @test:Config
 function testBuildRequestOptionsWithNothingConfigured() returns ai:Error? {
-    RequestOptions options = check buildRequestOptions((), (), (), (), (), ());
-    test:assertEquals(options, {topP: (), serviceTier: (), promptCacheKey: (), promptCacheRetention: (),
+    RequestOptions options = check buildRequestOptions((), (), (), (), ());
+    test:assertEquals(options, {serviceTier: (), promptCacheKey: (), promptCacheRetention: (),
         promptCacheTtl: (), safetyIdentifier: ()});
-}
-
-@test:Config
-function testBuildRequestOptionsRejectsOutOfRangeTopP() {
-    foreach decimal topP in <decimal[]>[-0.1, 1.1] {
-        RequestOptions|ai:Error result = buildRequestOptions(topP, (), (), (), (), ());
-        if result !is ai:Error {
-            test:assertFail(string `Expected an error for topP = ${topP}`);
-        }
-        test:assertEquals(result.message(), string `'topP' must be between 0 and 1, found: ${topP}`);
-    }
 }
 
 @test:Config
 function testBuildRequestOptionsRejectsBlankPromptCacheKey() {
     foreach string key in ["", "   "] {
-        RequestOptions|ai:Error result = buildRequestOptions((), (), key, (), (), ());
+        RequestOptions|ai:Error result = buildRequestOptions((), key, (), (), ());
         if result !is ai:Error {
             test:assertFail(string `Expected an error for promptCacheKey = '${key}'`);
         }
@@ -168,7 +149,7 @@ function testBuildRequestOptionsRejectsBlankPromptCacheKey() {
 function testBuildRequestOptionsRejectsInvalidSafetyIdentifier() {
     string tooLong = string:'join("", ...from int _ in 0 ..< 129 select "a");
     foreach string id in ["", "  ", tooLong] {
-        RequestOptions|ai:Error result = buildRequestOptions((), (), (), (), (), id);
+        RequestOptions|ai:Error result = buildRequestOptions((), (), (), (), id);
         if result !is ai:Error {
             test:assertFail(string `Expected an error for safetyIdentifier of length ${id.length()}`);
         }
@@ -179,11 +160,12 @@ function testBuildRequestOptionsRejectsInvalidSafetyIdentifier() {
 
 @test:Config
 function testInitFailsForInvalidRequestOptions() {
-    ModelProvider|ai:Error topPResult = new (API_KEY, GPT_4_1, SERVICE_URL, topP = 2);
-    if topPResult !is ai:Error {
-        test:assertFail("Expected initialization to fail for an out-of-range topP");
+    ModelProvider|ai:Error idResult = new (API_KEY, GPT_4_1, SERVICE_URL, safetyIdentifier = "");
+    if idResult !is ai:Error {
+        test:assertFail("Expected initialization to fail for an empty safetyIdentifier");
     }
-    test:assertTrue(topPResult.message().includes("'topP' must be between 0 and 1"), topPResult.message());
+    test:assertTrue(idResult.message().startsWith("'safetyIdentifier' must be between 1 and 128 characters"),
+            idResult.message());
 
     ModelProvider|ai:Error keyResult = new (API_KEY, GPT_4_1, SERVICE_URL, apiType = RESPONSES,
         promptCacheKey = "");
@@ -197,11 +179,10 @@ function testInitFailsForInvalidRequestOptions() {
 
 @test:Config
 function testApplyChatCompletionsOptions() {
-    RequestOptions options = {topP: TEST_TOP_P, serviceTier: PRIORITY, promptCacheKey: TEST_PROMPT_CACHE_KEY,
+    RequestOptions options = {serviceTier: PRIORITY, promptCacheKey: TEST_PROMPT_CACHE_KEY,
         promptCacheRetention: IN_MEMORY, promptCacheTtl: THIRTY_MINUTES, safetyIdentifier: TEST_SAFETY_IDENTIFIER};
     chat:CreateChatCompletionRequest request = {model: GPT_4_1, messages: []};
     applyChatCompletionsOptions(request, options);
-    test:assertEquals(request?.top_p, TEST_TOP_P);
     test:assertEquals(request?.service_tier, "priority");
     test:assertEquals(request?.prompt_cache_key, TEST_PROMPT_CACHE_KEY);
     test:assertEquals(request?.prompt_cache_retention, "in_memory");
@@ -215,19 +196,17 @@ function testApplyChatCompletionsOptionsLeavesUnsetFieldsOut() returns error? {
     applyChatCompletionsOptions(request, {promptCacheKey: TEST_PROMPT_CACHE_KEY});
     map<json> body = check request.toJson().ensureType();
     test:assertEquals(body["prompt_cache_key"], TEST_PROMPT_CACHE_KEY);
-    foreach string key in ["top_p", "service_tier", "prompt_cache_retention", "prompt_cache_options",
-            "safety_identifier"] {
+    foreach string key in ["service_tier", "prompt_cache_retention", "prompt_cache_options", "safety_identifier"] {
         test:assertFalse(body.hasKey(key), string `'${key}' must not be set when it is not configured`);
     }
 }
 
 @test:Config
 function testApplyResponsesOptions() {
-    RequestOptions options = {topP: TEST_TOP_P, serviceTier: DEFAULT, promptCacheKey: TEST_PROMPT_CACHE_KEY,
+    RequestOptions options = {serviceTier: DEFAULT, promptCacheKey: TEST_PROMPT_CACHE_KEY,
         promptCacheRetention: EXTENDED, promptCacheTtl: TWELVE_HOURS, safetyIdentifier: TEST_SAFETY_IDENTIFIER};
     responses:CreateResponse request = {model: GPT_4_1};
     applyResponsesOptions(request, options);
-    test:assertEquals(request?.top_p, TEST_TOP_P);
     test:assertEquals(request?.service_tier, "default");
     test:assertEquals(request?.prompt_cache_key, TEST_PROMPT_CACHE_KEY);
     test:assertEquals(request?.prompt_cache_retention, "24h");

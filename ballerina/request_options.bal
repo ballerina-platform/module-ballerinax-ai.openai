@@ -30,14 +30,12 @@ const PROMPT_CACHE_OPTIONS_FIELD = "prompt_cache_options";
 # `generate()` bridge passes a single value and a new setting only needs to be added here and in the
 # `apply*Options` functions. A field left as `()` is omitted from the request.
 #
-# + topP - Nucleus sampling (`top_p`)
 # + serviceTier - The processing tier (`service_tier`)
 # + promptCacheKey - The prompt-cache bucketing key (`prompt_cache_key`)
 # + promptCacheRetention - The prompt-cache retention policy for models before `gpt-5.6` (`prompt_cache_retention`)
 # + promptCacheTtl - The prompt-cache lifetime for `gpt-5.6` and later models (`prompt_cache_options.ttl`)
 # + safetyIdentifier - The end-user identifier used for abuse detection (`safety_identifier`)
 type RequestOptions readonly & record {|
-    decimal? topP = ();
     ServiceTier? serviceTier = ();
     string? promptCacheKey = ();
     PromptCacheRetention? promptCacheRetention = ();
@@ -51,19 +49,15 @@ type RequestOptions readonly & record {|
 # Model-specific support (for example, extended prompt-cache retention or the flex tier) is not checked
 # here: OpenAI changes those lists often, so the request is sent and OpenAI's error is returned instead.
 #
-# + topP - Nucleus sampling value, if configured
 # + serviceTier - The service tier, if configured
 # + promptCacheKey - The prompt-cache key, if configured
 # + promptCacheRetention - The prompt-cache retention, if configured
 # + promptCacheTtl - The prompt-cache lifetime, if configured
 # + safetyIdentifier - The safety identifier, if configured
 # + return - The validated options, or an `ai:Error` if a value is out of range
-isolated function buildRequestOptions(decimal? topP, ServiceTier? serviceTier, string? promptCacheKey,
+isolated function buildRequestOptions(ServiceTier? serviceTier, string? promptCacheKey,
         PromptCacheRetention? promptCacheRetention, PromptCacheTtl? promptCacheTtl, string? safetyIdentifier)
         returns RequestOptions|ai:Error {
-    if topP is decimal && (topP < 0d || topP > 1d) {
-        return error ai:Error(string `'topP' must be between 0 and 1, found: ${topP}`);
-    }
     if promptCacheKey is string && promptCacheKey.trim().length() == 0 {
         return error ai:Error("'promptCacheKey' must not be empty or blank");
     }
@@ -72,7 +66,7 @@ isolated function buildRequestOptions(decimal? topP, ServiceTier? serviceTier, s
         return error ai:Error(string `'safetyIdentifier' must be between 1 and ${
                 MAX_SAFETY_IDENTIFIER_LENGTH} characters, found: ${safetyIdentifier.length()}`);
     }
-    return {topP, serviceTier, promptCacheKey, promptCacheRetention, promptCacheTtl, safetyIdentifier};
+    return {serviceTier, promptCacheKey, promptCacheRetention, promptCacheTtl, safetyIdentifier};
 }
 
 # Applies the configured request settings to a Chat Completions request. Unset settings are left out
@@ -81,10 +75,6 @@ isolated function buildRequestOptions(decimal? topP, ServiceTier? serviceTier, s
 # + request - The request to update in place
 # + options - The configured request settings
 isolated function applyChatCompletionsOptions(chat:CreateChatCompletionRequest request, RequestOptions options) {
-    decimal? topP = options.topP;
-    if topP is decimal {
-        request.top_p = topP;
-    }
     ServiceTier? serviceTier = options.serviceTier;
     if serviceTier is ServiceTier {
         request.service_tier = serviceTier;
@@ -115,10 +105,6 @@ isolated function applyChatCompletionsOptions(chat:CreateChatCompletionRequest r
 # + request - The request to update in place
 # + options - The configured request settings
 isolated function applyResponsesOptions(responses:CreateResponse request, RequestOptions options) {
-    decimal? topP = options.topP;
-    if topP is decimal {
-        request.top_p = topP;
-    }
     ServiceTier? serviceTier = options.serviceTier;
     if serviceTier is ServiceTier {
         request.service_tier = serviceTier;

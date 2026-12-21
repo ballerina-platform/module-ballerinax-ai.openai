@@ -90,7 +90,6 @@ final ai:ModelProvider openAiModel = check new openai:ModelProvider("openAiApiKe
 | `promptCacheKey` | A stable key for requests that share a common prompt prefix, which improves prompt-cache hit rates. |
 | `promptCacheRetention` | For models before `gpt-5.6`: `IN_MEMORY` or `EXTENDED`, which keeps cached prefixes for up to 24 hours. When not set, OpenAI picks one based on your organization's data retention settings. `gpt-5.5` and `gpt-5.5-pro` accept only `EXTENDED`. |
 | `promptCacheTtl` | For `gpt-5.6` and later models: `THIRTY_MINUTES` (the default) or `TWELVE_HOURS`. `TWELVE_HOURS` is supported on the Responses API only. |
-| `topP` | Nucleus sampling, between 0 and 1. Adjust either this or `temperature`, not both. |
 | `serviceTier` | `AUTO`, `DEFAULT`, `FLEX`, `SCALE` or `PRIORITY`. `FLEX` is cheaper but slower and may be temporarily unavailable, so use a longer `timeout` and a `retryConfig`. |
 | `safetyIdentifier` | A stable identifier (at most 128 characters) for your application's end user, used by OpenAI to detect abuse. Hash usernames or email addresses before use. |
 

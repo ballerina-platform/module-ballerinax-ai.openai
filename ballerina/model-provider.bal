@@ -53,9 +53,6 @@ public isolated distinct client class ModelProvider {
     # + reasoningEffort - Reasoning effort level for reasoning-capable models. Applies to both the Chat Completions
     #                  (`reasoning_effort`) and the Responses (`reasoning.effort`) APIs
     # + apiType - The OpenAI API endpoint to use; either the Chat Completions API (default) or the Responses API
-    # + topP - Nucleus sampling: only the tokens comprising the top `topP` probability mass are considered.
-    #          Must be between 0 and 1. Some models do not support this parameter, in which case supplying it
-    #          results in an error
     # + serviceTier - The processing tier used to serve requests. When not set, OpenAI uses the tier configured
     #                 in the project settings
     # + promptCacheKey - A stable key that groups requests sharing a common prompt prefix, to improve
@@ -77,7 +74,6 @@ public isolated distinct client class ModelProvider {
             @display {label: "Temperature"} decimal? temperature = (),
             @display {label: "Reasoning Effort"} ReasoningEffort? reasoningEffort = (),
             @display {label: "API Type"} ApiType apiType = CHAT_COMPLETIONS,
-            @display {label: "Top P"} decimal? topP = (),
             @display {label: "Service Tier"} ServiceTier? serviceTier = (),
             @display {label: "Prompt Cache Key"} string? promptCacheKey = (),
             @display {label: "Prompt Cache Retention"} PromptCacheRetention? promptCacheRetention = (),
@@ -86,7 +82,7 @@ public isolated distinct client class ModelProvider {
             @display {label: "Connection Configuration"} *ConnectionConfig connectionConfig) returns ai:Error? {
         check validateReasoningEffort(modelType, reasoningEffort);
         check validateApiType(modelType, apiType);
-        self.requestOptions = check buildRequestOptions(topP, serviceTier, promptCacheKey, promptCacheRetention,
+        self.requestOptions = check buildRequestOptions(serviceTier, promptCacheKey, promptCacheRetention,
                 promptCacheTtl, safetyIdentifier);
         self.modelType = modelType;
         self.temperature = temperature;
