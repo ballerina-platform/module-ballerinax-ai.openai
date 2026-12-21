@@ -15,6 +15,8 @@
 // under the License.
 
 import ballerina/ai;
+import ballerina/ai.observe;
+import ballerina/http;
 import ballerina/test;
 import ballerinax/openai.chat;
 import ballerinax/openai.responses;
@@ -503,13 +505,53 @@ function testConvertToResponsesInputGeneratesDistinctIdsForRepeatedToolWithoutId
 }
 
 @test:Config
-function testNextToolCallIdCountsPerName() {
-    map<int> counts = {};
-    test:assertEquals(nextToolCallId("getWeather", counts), "call_getWeather_1");
-    test:assertEquals(nextToolCallId("getWeather", counts), "call_getWeather_2");
+function testSynthesizedToolCallIdCountsPerName() {
+    ToolCallIdRegistry registry = {};
+    test:assertEquals(issueToolCallId("getWeather", (), registry), "call_getWeather_1");
+    test:assertEquals(issueToolCallId("getWeather", (), registry), "call_getWeather_2");
     // Counters are tracked per tool name, so an unrelated tool starts back at 1.
-    test:assertEquals(nextToolCallId("getTime", counts), "call_getTime_1");
-    test:assertEquals(nextToolCallId("getWeather", counts), "call_getWeather_3");
+    test:assertEquals(issueToolCallId("getTime", (), registry), "call_getTime_1");
+    test:assertEquals(issueToolCallId("getWeather", (), registry), "call_getWeather_3");
+}
+
+@test:Config
+function testToolResultClaimsTheIdOfTheCallItAnswers() {
+    ToolCallIdRegistry registry = {};
+    // The call carries a real id and the result does not: the result must still answer that
+    // id, not a separately synthesized one.
+    string issued = issueToolCallId("getWeather", "call_abc123", registry);
+    test:assertEquals(issued, "call_abc123");
+    test:assertEquals(claimToolCallId("getWeather", (), registry), "call_abc123");
+}
+
+@test:Config
+function testToolResultsClaimIdsInOrderPerName() {
+    ToolCallIdRegistry registry = {};
+    string first = issueToolCallId("getWeather", "call_real", registry);
+    string second = issueToolCallId("getWeather", (), registry);
+    string other = issueToolCallId("getTime", (), registry);
+    test:assertEquals(second, "call_getWeather_1");
+    test:assertEquals(claimToolCallId("getWeather", (), registry), first);
+    test:assertEquals(claimToolCallId("getWeather", (), registry), second);
+    test:assertEquals(claimToolCallId("getTime", (), registry), other);
+}
+
+@test:Config
+function testToolResultWithoutAMatchingCallGetsAUniqueId() {
+    ToolCallIdRegistry registry = {};
+    test:assertEquals(claimToolCallId("getWeather", (), registry), "call_getWeather_1");
+    test:assertEquals(claimToolCallId("getWeather", (), registry), "call_getWeather_2");
+}
+
+@test:Config
+function testToolResultWithItsOwnIdKeepsThePointerInStep() {
+    ToolCallIdRegistry registry = {};
+    string first = issueToolCallId("getWeather", (), registry);
+    string second = issueToolCallId("getWeather", (), registry);
+    // The first result names the call it answers; the second, with no id of its own, must
+    // then pair with the *second* call rather than re-claiming the first.
+    test:assertEquals(claimToolCallId("getWeather", first, registry), first);
+    test:assertEquals(claimToolCallId("getWeather", (), registry), second);
 }
 
 @test:Config
@@ -595,4 +637,156 @@ function testConvertContentPartsForResponses() {
     test:assertTrue(first is responses:InputTextContent);
     responses:InputContent second = result[1];
     test:assertTrue(second is responses:InputImageContent);
+}
+
+// Results that name their calls explicitly can arrive in any order; a result without an id then takes the
+// call that is still unanswered, not one an earlier result already answered.
+@test:Config
+function testToolResultWithoutAnIdSkipsCallsAlreadyAnswered() {
+    ToolCallIdRegistry registry = {reserved: {"call_a": true, "call_b": true}};
+    string a = issueToolCallId("getWeather", "call_a", registry);
+    string b = issueToolCallId("getWeather", "call_b", registry);
+    string missing = issueToolCallId("getWeather", (), registry);
+    test:assertEquals(claimToolCallId("getWeather", b, registry), "call_b");
+    test:assertEquals(claimToolCallId("getWeather", a, registry), "call_a");
+    test:assertEquals(claimToolCallId("getWeather", (), registry), missing);
+}
+
+// A result without an id that comes before the result naming a call explicitly must not take that call.
+@test:Config
+function testConvertToResponsesInputReservesExplicitResultIds() returns ai:Error? {
+    ai:ChatMessage[] messages = [
+        <ai:ChatUserMessage>{role: "user", content: "Weather in London and Paris?"},
+        <ai:ChatAssistantMessage>{
+            role: "assistant",
+            toolCalls: [
+                {name: "getWeather", arguments: {"city": "London"}, id: "call_real"},
+                {name: "getWeather", arguments: {"city": "Paris"}}
+            ]
+        },
+        <ai:ChatFunctionMessage>{role: "function", name: "getWeather", content: "rainy"},
+        <ai:ChatFunctionMessage>{role: "function", name: "getWeather", content: "sunny", id: "call_real"}
+    ];
+    [responses:InputParam, string?] [items, _] = check convertToResponsesInput(messages);
+    responses:InputItem[] itemArr = <responses:InputItem[]>items;
+    responses:FunctionToolCall secondCall = <responses:FunctionToolCall>itemArr[2];
+    responses:FunctionCallOutputItemParam firstOutput = <responses:FunctionCallOutputItemParam>itemArr[3];
+    responses:FunctionCallOutputItemParam secondOutput = <responses:FunctionCallOutputItemParam>itemArr[4];
+    test:assertEquals(firstOutput.call_id, secondCall.call_id);
+    test:assertEquals(secondOutput.call_id, "call_real");
+}
+
+// Replays SSE events and records whether the stream was closed.
+class RecordingSseIterator {
+    private final http:SseEvent[] events;
+    boolean closed = false;
+
+    function init(http:SseEvent[] events) {
+        self.events = events;
+    }
+
+    public isolated function next() returns record {|http:SseEvent value;|}|error? {
+        if self.events.length() == 0 {
+            return ();
+        }
+        return {value: self.events.shift()};
+    }
+
+    public isolated function close() returns error? {
+        self.closed = true;
+    }
+}
+
+// A stream that ends with an error releases its HTTP response, without the caller having to call `close()`.
+@test:Config {dataProvider: terminalStreamCases}
+function testChatStreamReleasesTheResponseWhenItEnds(http:SseEvent[] events, boolean fails) {
+    RecordingSseIterator sseSource = new (events);
+    OpenAiChunkIterator iterator = new (new stream<http:SseEvent, error?>(sseSource), observe:createChatSpan("gpt-4o"));
+    record {|ai:ChatMessageChunk value;|}|ai:Error? next = iterator.next();
+    while next is record {|ai:ChatMessageChunk value;|} {
+        next = iterator.next();
+    }
+    test:assertEquals(next is ai:Error, fails);
+    test:assertTrue(sseSource.closed, "the source stream must be closed when the stream ends");
+}
+
+function terminalStreamCases() returns map<[http:SseEvent[], boolean]> => {
+    "an error frame": [[{data: "{\"error\":{\"message\":\"boom\"}}"}], true],
+    "a malformed frame": [[{data: "{not-json"}], true],
+    "a stream cut short": [[], true],
+    "[DONE]": [[{data: "[DONE]"}], false]
+};
+
+// Synthesized ids stay within OpenAI's 40-character limit, and long names that shorten alike still get distinct ids.
+@test:Config
+function testSynthesizedToolCallIdsFitTheLengthLimit() {
+    ToolCallIdRegistry registry = {};
+    string first = issueToolCallId("github_create_pull_request_review_comment", (), registry);
+    string second = issueToolCallId("github_create_pull_request_review_thread", (), registry);
+    test:assertTrue(first.length() <= 40, first);
+    test:assertTrue(second.length() <= 40, second);
+    test:assertNotEquals(first, second);
+}
+
+// The caller closing the stream early releases the response, and the stream then ends.
+@test:Config
+function testChatStreamCloseReleasesTheResponse() returns ai:Error? {
+    RecordingSseIterator sseSource = new ([
+        {data: string `{"id":"c","choices":[{"index":0,"delta":{"content":"Hi"}}]}`},
+        {data: string `{"id":"c","choices":[{"index":0,"delta":{"content":" there"}}]}`}
+    ]);
+    stream<ai:ChatMessageChunk, ai:Error?> chunks = new (new OpenAiChunkIterator(
+            new stream<http:SseEvent, error?>(sseSource), observe:createChatSpan("gpt-4o")));
+    _ = check chunks.next();
+    check chunks.close();
+    test:assertTrue(sseSource.closed);
+}
+
+// The Responses stream releases its response however it ends, and a failed response is the same error type
+// as on the non-streaming path.
+@test:Config {dataProvider: terminalResponsesStreamCases}
+function testResponsesStreamReleasesTheResponseWhenItEnds(http:SseEvent[] events, string expected) {
+    RecordingSseIterator sseSource = new (events);
+    ResponsesChunkIterator iterator = new (new stream<http:SseEvent, error?>(sseSource), observe:createChatSpan("gpt-4o"));
+    record {|ai:ChatMessageChunk value;|}|ai:Error? next = iterator.next();
+    while next is record {|ai:ChatMessageChunk value;|} {
+        next = iterator.next();
+    }
+    match expected {
+        "none" => {
+            test:assertEquals(next, ());
+        }
+        "invalid" => {
+            test:assertTrue(next is ai:LlmInvalidResponseError, next is error ? next.message() : "no error");
+        }
+        "connection" => {
+            test:assertTrue(next is ai:LlmConnectionError, next is error ? next.message() : "no error");
+        }
+    }
+    test:assertTrue(sseSource.closed, "the source stream must be closed when the stream ends");
+}
+
+function terminalResponsesStreamCases() returns map<[http:SseEvent[], string]> => {
+    "an error event": [[{data: "{\"type\":\"error\",\"message\":\"boom\"}"}], "invalid"],
+    "a failed response": [[{data: "{\"type\":\"response.failed\",\"response\":{\"status\":\"failed\"}}"}], "connection"],
+    "a malformed frame": [[{data: "{not-json"}], "invalid"],
+    "a stream cut short": [[], "invalid"],
+    "a completed response": [[{data: "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}"}], "none"]
+};
+
+// Closing a `generateAsStream` stream early closes the chunk stream that `ai:toTextStream` wraps, which ends the span
+// and releases the HTTP response.
+@test:Config
+function testClosingATextStreamEarlyReleasesTheResponse() returns error? {
+    RecordingSseIterator sseSource = new ([
+        {data: string `{"id":"c","choices":[{"index":0,"delta":{"content":"Hi"}}]}`},
+        {data: string `{"id":"c","choices":[{"index":0,"delta":{"content":" there"}}]}`}
+    ]);
+    stream<ai:ChatMessageChunk, ai:Error?> chunks = new (new OpenAiChunkIterator(
+            new stream<http:SseEvent, error?>(sseSource), observe:createGenerateContentSpan("gpt-4o")));
+    stream<string, ai:Error?> text = ai:toTextStream(chunks);
+    record {|string value;|}? first = check text.next();
+    test:assertEquals(first?.value, "Hi");
+    check text.close();
+    test:assertTrue(sseSource.closed, "closing the text stream must release the response");
 }

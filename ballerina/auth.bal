@@ -91,7 +91,46 @@ public type WorkloadIdentityConfig record {|
 public type AuthConfig ApiKeyConfig|WorkloadIdentityConfig|http:BearerTokenConfig|string;
 
 # A client of one of the OpenAI connectors.
-type ConnectorClient chat:Client|responses:Client|embeddings:Client;
+type ConnectorClient chat:Client|responses:Client|embeddings:Client|ModelClients;
+
+# The clients of a model provider, created together for one access token: the generated connector client for the
+# API the provider uses, and the raw HTTP client for its streaming endpoint. Creating them together lets a model
+# provider with Workload Identity Federation exchange its identity token once for both `chat` and `chatAsStream`.
+isolated class ModelClients {
+    private final chat:Client|responses:Client apiClient;
+    // Creates the streaming client. It is created on the first streaming call, so a provider that never streams
+    // does not hold a second client and its connection pool.
+    private final StreamClientFactory streamClientFactory;
+    private http:Client? streamClient = ();
+
+    isolated function init(chat:Client|responses:Client apiClient, StreamClientFactory streamClientFactory) {
+        self.apiClient = apiClient;
+        self.streamClientFactory = streamClientFactory;
+    }
+
+    # Returns the generated connector client.
+    #
+    # + return - The `chat:Client` or `responses:Client`
+    isolated function getApiClient() returns chat:Client|responses:Client => self.apiClient;
+
+    # Returns the raw HTTP client for the streaming endpoint, creating it on first use.
+    #
+    # + return - The streaming client, or an `ai:Error` if it cannot be created
+    isolated function getStreamClient() returns http:Client|ai:Error {
+        lock {
+            http:Client? streamClient = self.streamClient;
+            if streamClient is http:Client {
+                return streamClient;
+            }
+            http:Client created = check self.streamClientFactory();
+            self.streamClient = created;
+            return created;
+        }
+    }
+}
+
+# Creates the raw HTTP client for the streaming endpoints.
+type StreamClientFactory isolated function () returns http:Client|ai:Error;
 
 # Creates a connector client that sends the given token in the `Authorization: Bearer` header.
 type ClientFactory isolated function (string token) returns ConnectorClient|ai:Error;

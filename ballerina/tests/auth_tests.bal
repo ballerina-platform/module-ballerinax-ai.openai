@@ -80,7 +80,11 @@ isolated function getTokenExchangeRequests(string testId) returns map<json>[] {
 
 service /auth on new http:Listener(8091) {
     resource function post [string testId]/chat/completions(http:Request req, @http:Payload json payload)
-            returns chat:CreateChatCompletionResponse {
+            returns chat:CreateChatCompletionResponse|stream<http:SseEvent, error?> {
+        if payload.'stream == true {
+            captureAuthHeaders(testId, "stream", req);
+            return sseEvents([chatChunk(string `{"role":"assistant","content":"Hi"}`), chatChunkWithFinishReason("stop"), "[DONE]"]);
+        }
         boolean isGenerate = payload.tools is json[];
         captureAuthHeaders(testId, isGenerate ? "generate" : "chat", req);
         return isGenerate ? getGenerateResultToolResponse("{\"result\": 5}")
@@ -88,7 +92,11 @@ service /auth on new http:Listener(8091) {
     }
 
     resource function post [string testId]/responses(http:Request req, @http:Payload json payload)
-            returns responses:Response {
+            returns responses:Response|stream<http:SseEvent, error?> {
+        if payload.'stream == true {
+            captureAuthHeaders(testId, "stream", req);
+            return sseEvents([string `{"type":"response.output_text.delta","output_index":0,"delta":"Hi"}`, responsesCompleted()]);
+        }
         boolean isGenerate = payload.tools is json[];
         captureAuthHeaders(testId, isGenerate ? "generate" : "chat", req);
         return isGenerate ? getResponsesGenerateResultResponse("{\"result\": 5}")
@@ -401,6 +409,42 @@ function testWorkloadIdentityAuthWithEmbeddingProvider() returns error? {
     _ = check provider->batchEmbed([<ai:TextChunk>{content: "Hello"}, <ai:TextChunk>{content: "World"}]);
     test:assertEquals(getTokenExchangeRequests(testId).length(), 1);
     check assertAuthHeaders(testId, ["embed", "batchEmbed"], string `Bearer wif-access-token-${testId}-1`);
+}
+
+// `chat` and `chatAsStream` use the same access token: the identity token is exchanged once, not once per kind of
+// request, and both requests carry the access token from that single exchange.
+@test:Config
+function testWorkloadIdentityStreamingSharesTheTokenExchange() returns error? {
+    string testId = "wif-stream";
+    ModelProvider provider = check new (workloadIdentityConfig(testId), GPT_4_1, authServiceUrl(testId));
+    _ = check provider->chat([{role: ai:USER, content: "Hi"}]);
+    stream<ai:ChatMessageChunk, ai:Error?> chunks = check provider->chatAsStream([{role: ai:USER, content: "Hi"}]);
+    _ = check collectChunks(chunks);
+    test:assertEquals(getTokenExchangeRequests(testId).length(), 1);
+    check assertAuthHeaders(testId, ["chat", "stream"], string `Bearer wif-access-token-${testId}-1`);
+}
+
+@test:Config
+function testWorkloadIdentityStreamingSharesTheTokenExchangeWithResponsesApi() returns error? {
+    string testId = "wif-stream-responses";
+    ModelProvider provider = check new (workloadIdentityConfig(testId), GPT_4O, authServiceUrl(testId),
+        apiType = RESPONSES);
+    _ = check provider->chat([{role: ai:USER, content: "Hi"}]);
+    stream<ai:ChatMessageChunk, ai:Error?> chunks = check provider->chatAsStream([{role: ai:USER, content: "Hi"}]);
+    _ = check collectChunks(chunks);
+    test:assertEquals(getTokenExchangeRequests(testId).length(), 1);
+    check assertAuthHeaders(testId, ["chat", "stream"], string `Bearer wif-access-token-${testId}-1`);
+}
+
+// A streaming-only caller still gets organization and project headers and a bearer token.
+@test:Config
+function testApiKeyConfigAuthIsSentOnStreamingRequests() returns error? {
+    string testId = "api-key-config-stream";
+    ModelProvider provider = check new ({apiKey: AUTH_API_KEY, organization: ORGANIZATION_ID, project: PROJECT_ID},
+        GPT_4_1, authServiceUrl(testId));
+    stream<ai:ChatMessageChunk, ai:Error?> chunks = check provider->chatAsStream([{role: ai:USER, content: "Hi"}]);
+    _ = check collectChunks(chunks);
+    check assertAuthHeaders(testId, ["stream"], string `Bearer ${AUTH_API_KEY}`, ORGANIZATION_ID, PROJECT_ID);
 }
 
 @test:Config

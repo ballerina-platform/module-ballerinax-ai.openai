@@ -8,6 +8,44 @@
 
 This module provides a generic API for connecting with OpenAI's LLM chat completion models.
 
+It talks to either of OpenAI's two APIs, chosen with the `apiType` initialization parameter:
+`CHAT_COMPLETIONS` (the default) or `RESPONSES`. Both support the same operations - `chat` and
+`generate` for a complete answer, and `chatAsStream` and `generateAsStream` to receive the answer
+as it is produced.
+
+```ballerina
+import ballerina/ai;
+import ballerina/io;
+import ballerinax/ai.openai;
+
+configurable string apiKey = ?;
+
+public function main() returns error? {
+    ai:ModelProvider model = check new openai:ModelProvider(apiKey, openai:GPT_4O);
+
+    // The whole answer, once it is ready.
+    string answer = check model->generate(`Explain Server-Sent Events in a sentence.`);
+
+    // The same answer, a fragment at a time.
+    stream<string, ai:Error?> fragments = check model->generateAsStream(
+            `Explain Server-Sent Events in a sentence.`);
+    check from string fragment in fragments
+        do {
+            io:print(fragment);
+        };
+}
+```
+
+`chatAsStream` gives the raw chunks instead: each `ai:ChatMessageChunk` carries `role` (set on
+every chunk), a text or reasoning fragment, and/or tool-call fragments, with the finish reason
+set on the last one. Tool-call fragments are correlated by `index`, and the numbering is the same
+whichever `apiType` is in use. `generateAsStream` only ever streams text - a partial generation is
+a valid value only for `string`; use `generate` for structured output.
+
+OpenAI reports token usage in one more event after the finish reason, and it reaches only the
+observability span, not the chunks. Read the stream to its end, rather than stopping at the finish
+reason, if the span should carry the token counts; a stream closed earlier is traced without them.
+
 ## Issues and projects
 
 Issues and Projects tabs are disabled for this repository as this is part of the Ballerina Library. To report bugs, request new features, start new discussions, view project boards, etc., go to the [Ballerina Library parent repository](https://github.com/ballerina-platform/ballerina-standard-library).

@@ -8,7 +8,9 @@ The OpenAI connector offers APIs for connecting with OpenAI Large Language Model
 
 - Connect and interact with OpenAI Large Language Models (LLMs)
 - Support for GPT-6, GPT-5, GPT-4.1, GPT-4o, and other advanced models
+- A choice of the Chat Completions API or the Responses API, selected with `apiType`
 - Efficient handling of conversational prompts and completions
+- Streaming responses, so the answer can be shown as it is produced
 - Secure communication with API key authentication
 
 ## Prerequisites
@@ -37,6 +39,7 @@ Here's how to initialize the Model Provider:
 
 ```ballerina
 import ballerina/ai;
+import ballerina/io;
 import ballerinax/ai.openai;
 
 final ai:ModelProvider openAiModel = check new openai:ModelProvider("openAiApiKey", modelType = openai:GPT_5_5);
@@ -80,3 +83,27 @@ ai:ChatAssistantMessage response = check openAiModel->chat(chatMessages, tools =
 
 chatMessages.push(response);
 ```
+
+### Step 5: Stream the response
+
+To show the answer as it is produced rather than waiting for all of it, use `generateAsStream` for
+the generated text, or `chatAsStream` for the raw chunks:
+
+```ballerina
+stream<string, ai:Error?> fragments = check openAiModel->generateAsStream(`Tell me about Ballerina`);
+check from string fragment in fragments
+    do {
+        io:print(fragment);
+    };
+```
+
+Each `ai:ChatMessageChunk` from `chatAsStream` carries `role` (set on every chunk), a text or
+reasoning fragment, and/or tool-call fragments, with the finish reason set on the last one.
+Tool-call fragments are correlated by `index`, numbered the same way whichever `apiType` is in
+use. `generateAsStream` only ever streams text, since a partial generation is a valid value only
+for `string`; use `generate` for structured output. If the model stops at its token limit or its
+content filter, the text stream ends with an `ai:LlmInvalidGenerationError` after the text received.
+
+OpenAI reports token usage in one more event after the finish reason, and it reaches only the
+observability span, not the chunks. Read the stream to its end, rather than stopping at the finish
+reason, if the span should carry the token counts; a stream closed earlier is traced without them.
