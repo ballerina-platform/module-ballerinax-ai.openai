@@ -773,3 +773,20 @@ function terminalResponsesStreamCases() returns map<[http:SseEvent[], string]> =
     "a stream cut short": [[], "invalid"],
     "a completed response": [[{data: "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}"}], "none"]
 };
+
+// Closing a `generateAsStream` stream early closes the chunk stream that `ai:toTextStream` wraps, which ends the span
+// and releases the HTTP response.
+@test:Config
+function testClosingATextStreamEarlyReleasesTheResponse() returns error? {
+    RecordingSseIterator sseSource = new ([
+        {data: string `{"id":"c","choices":[{"index":0,"delta":{"content":"Hi"}}]}`},
+        {data: string `{"id":"c","choices":[{"index":0,"delta":{"content":" there"}}]}`}
+    ]);
+    stream<ai:ChatMessageChunk, ai:Error?> chunks = new (new OpenAiChunkIterator(
+            new stream<http:SseEvent, error?>(sseSource), observe:createGenerateContentSpan("gpt-4o")));
+    stream<string, ai:Error?> text = ai:toTextStream(chunks);
+    record {|string value;|}? first = check text.next();
+    test:assertEquals(first?.value, "Hi");
+    check text.close();
+    test:assertTrue(sseSource.closed, "closing the text stream must release the response");
+}

@@ -275,6 +275,43 @@ service /sse on new http:Listener(8081) {
         ]);
     }
 
+    // A server that doesn't know `stream_options` rejects a request carrying it with a 400, as some
+    // OpenAI-compatible servers and older Azure OpenAI API versions do, and streams the same request without it.
+    resource function post streamoptionsrejected/chat/completions(@http:Payload json payload)
+            returns stream<http:SseEvent, error?>|http:Response|error {
+        if payload is map<json> && payload.hasKey("stream_options") {
+            http:Response response = new;
+            response.statusCode = 400;
+            response.setJsonPayload({'error: {message: "Unrecognized request argument supplied: stream_options",
+                'type: "invalid_request_error"}});
+            return response;
+        }
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","content":"Answered"}`),
+            chatChunkWithFinishReason("stop"),
+            "[DONE]"
+        ]);
+    }
+
+    // A gateway that sends `[DONE]` on the Responses API before the response completed.
+    resource function post donebeforecompleted/responses() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            string `{"type":"response.output_text.delta","output_index":0,"delta":"Partial"}`,
+            "[DONE]"
+        ]);
+    }
+
+    // A compatible server that leaves `output_index` out of two function calls and their argument fragments.
+    resource function post nooutputindex/responses() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            string `{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_a","name":"getWeather"}}`,
+            string `{"type":"response.function_call_arguments.delta","delta":"{\"city\":\"Paris\"}"}`,
+            string `{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_b","name":"getTime"}}`,
+            string `{"type":"response.function_call_arguments.delta","delta":"{}"}`,
+            responsesCompleted()
+        ]);
+    }
+
     // An organization that is not verified cannot have reasoning summaries: OpenAI answers a request that
     // asks for one with a 400, and answers the same request without it normally.
     resource function post summaryrejected/responses(@http:Payload json payload)

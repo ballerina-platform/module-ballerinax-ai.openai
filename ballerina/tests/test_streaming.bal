@@ -584,3 +584,52 @@ function testResponsesStreamReadsAnErrorFrame() returns ai:Error? {
     }
     test:assertTrue(result.message().includes("Upstream quota exceeded"), result.message());
 }
+
+// A server that rejects `stream_options` still streams the answer: the request is sent again without it.
+@test:Config
+function testChatStreamRetriesWithoutStreamOptionsWhenRejected() returns error? {
+    ModelProvider model = check chatStreamProvider("streamoptionsrejected");
+    stream<ai:ChatMessageChunk, ai:Error?> chunkStream = check model->chatAsStream({role: ai:USER, content: "Say hello"});
+    ai:ChatMessageChunk[] chunks = check collectChunks(chunkStream);
+    string text = "";
+    foreach ai:ChatMessageChunk chunk in chunks {
+        text += chunk?.content ?: "";
+    }
+    test:assertEquals(text, "Answered");
+}
+
+// On the Responses API, `[DONE]` before `response.completed` means the answer was cut short.
+@test:Config
+function testResponsesDoneBeforeCompletionIsAnError() returns error? {
+    ModelProvider model = check responsesStreamProvider("donebeforecompleted");
+    stream<ai:ChatMessageChunk, ai:Error?> chunkStream = check model->chatAsStream({role: ai:USER, content: "Say hello"});
+    ai:ChatMessageChunk[]|ai:Error result = collectChunks(chunkStream);
+    test:assertTrue(result is ai:LlmInvalidResponseError, "a truncated answer must not look complete");
+}
+
+// Function calls without an `output_index` get an index each, and each argument fragment goes to the call started
+// last, so separate calls are not merged.
+@test:Config
+function testResponsesCallsWithoutOutputIndexKeepSeparateIndices() returns error? {
+    ModelProvider model = check responsesStreamProvider("nooutputindex");
+    stream<ai:ChatMessageChunk, ai:Error?> chunkStream = check model->chatAsStream({role: ai:USER, content: "Weather and time?"});
+    ai:ChatMessageChunk[] chunks = check collectChunks(chunkStream);
+    map<string> idsByIndex = {};
+    map<string> argumentsByIndex = {};
+    foreach ai:ChatMessageChunk chunk in chunks {
+        ai:ToolCallChunk[]? toolCalls = chunk?.toolCalls;
+        if toolCalls is () {
+            continue;
+        }
+        foreach ai:ToolCallChunk toolCall in toolCalls {
+            string key = toolCall.index.toString();
+            string? id = toolCall?.id;
+            if id is string {
+                idsByIndex[key] = id;
+            }
+            argumentsByIndex[key] = (argumentsByIndex[key] ?: "") + (toolCall?.arguments ?: "");
+        }
+    }
+    test:assertEquals(idsByIndex, {"0": "call_a", "1": "call_b"});
+    test:assertEquals(argumentsByIndex, {"0": string `{"city":"Paris"}`, "1": "{}"});
+}
