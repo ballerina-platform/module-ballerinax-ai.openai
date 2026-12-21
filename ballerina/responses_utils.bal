@@ -194,11 +194,13 @@ isolated function convertContentPartsForResponses(DocumentContentPart[] parts) r
 # + temperature - The sampling temperature for the response
 # + maxTokens - The maximum number of tokens to generate in the response
 # + reasoningEffort - The reasoning effort, applied when the model supports it
+# + requestOptions - The optional request settings configured on the provider
 # + prompt - The user prompt
 # + expectedResponseTypedesc - The expected response type descriptor
 # + return - The parsed response or an error
 isolated function generateLlmResponseViaResponses(ClientProvider clientProvider, map<string> & readonly headers,
         OPEN_AI_MODEL_NAMES modelType, decimal? temperature, int maxTokens, ReasoningEffort? reasoningEffort,
+        RequestOptions requestOptions,
         ai:Prompt prompt, typedesc<json> expectedResponseTypedesc)
         returns anydata|ai:Error {
     observe:GenerateContentSpan span = observe:createGenerateContentSpan(modelType);
@@ -264,6 +266,7 @@ isolated function generateLlmResponseViaResponses(ClientProvider clientProvider,
     if reasoningEffort is ReasoningEffort && supportsReasoning(modelType) {
         request.reasoning = {effort: reasoningEffort};
     }
+    applyResponsesOptions(request, requestOptions);
 
     span.addInputMessages([inputMessage].toJson());
 

@@ -38,6 +38,7 @@ public isolated distinct client class ModelProvider {
     private final decimal? temperature;
     private final int maxTokens;
     private final ReasoningEffort? reasoning;
+    private final RequestOptions requestOptions;
 
     # Initializes the OpenAI model with the given connection configuration and model configuration.
     #
@@ -52,6 +53,17 @@ public isolated distinct client class ModelProvider {
     # + reasoningEffort - Reasoning effort level for reasoning-capable models. Applies to both the Chat Completions
     #                  (`reasoning_effort`) and the Responses (`reasoning.effort`) APIs
     # + apiType - The OpenAI API endpoint to use; either the Chat Completions API (default) or the Responses API
+    # + serviceTier - The processing tier used to serve requests. When not set, OpenAI uses the tier configured
+    #                 in the project settings
+    # + promptCacheKey - A stable key that groups requests sharing a common prompt prefix, to improve
+    #                    prompt-cache hit rates
+    # + promptCacheRetention - How long a cached prompt prefix is kept, for models before `gpt-5.6`; `EXTENDED`
+    #                          keeps it for up to 24 hours
+    # + promptCacheTtl - How long a cached prompt prefix is kept, for `gpt-5.6` and later models. `TWELVE_HOURS`
+    #                    is supported on the Responses API only
+    # + safetyIdentifier - A stable identifier (at most 128 characters) for the end user of the application,
+    #                      used by OpenAI to detect policy violations. Hash personal data such as usernames or
+    #                      email addresses before use
     # + connectionConfig - Additional HTTP connection configuration
     # + return - `()` on successful initialization; otherwise, returns an `ai:Error`
     public isolated function init(
@@ -62,9 +74,16 @@ public isolated distinct client class ModelProvider {
             @display {label: "Temperature"} decimal? temperature = (),
             @display {label: "Reasoning Effort"} ReasoningEffort? reasoningEffort = (),
             @display {label: "API Type"} ApiType apiType = CHAT_COMPLETIONS,
+            @display {label: "Service Tier"} ServiceTier? serviceTier = (),
+            @display {label: "Prompt Cache Key"} string? promptCacheKey = (),
+            @display {label: "Prompt Cache Retention"} PromptCacheRetention? promptCacheRetention = (),
+            @display {label: "Prompt Cache TTL"} PromptCacheTtl? promptCacheTtl = (),
+            @display {label: "Safety Identifier"} string? safetyIdentifier = (),
             @display {label: "Connection Configuration"} *ConnectionConfig connectionConfig) returns ai:Error? {
         check validateReasoningEffort(modelType, reasoningEffort);
         check validateApiType(modelType, apiType);
+        self.requestOptions = check buildRequestOptions(serviceTier, promptCacheKey, promptCacheRetention,
+                promptCacheTtl, safetyIdentifier);
         self.modelType = modelType;
         self.temperature = temperature;
         self.maxTokens = maxTokens;
@@ -153,6 +172,7 @@ public isolated distinct client class ModelProvider {
         if reasoningEffort is ReasoningEffort && supportsReasoning(self.modelType) {
             request.reasoning_effort = reasoningEffort;
         }
+        applyChatCompletionsOptions(request, self.requestOptions);
 
         chat:Client|ai:Error llmClient = getChatClient(self.clientProvider);
         if llmClient is ai:Error {
@@ -258,6 +278,7 @@ public isolated distinct client class ModelProvider {
         if reasoningEffort is ReasoningEffort && supportsReasoning(self.modelType) {
             request.reasoning = {effort: reasoningEffort};
         }
+        applyResponsesOptions(request, self.requestOptions);
 
         // POST to /responses
         responses:Client|ai:Error responsesClient = getResponsesClient(self.clientProvider);

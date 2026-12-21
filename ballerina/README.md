@@ -72,6 +72,33 @@ The first argument, `apiKey`, sets how the connector authenticates with the Open
 > - Tool calling and `generate()` with `GPT_6_ASTRA`, `GPT_6_1_SOL`, `GPT_6_1_TERRA`, `GPT_6_2_ASTRA`, `GPT_6_2_SOL` and `GPT_6_3_ASTRA` require `apiType = openai:RESPONSES`.
 > - Tool calling and `generate()` with the `GPT_5_6` family, `GPT_6_SOL` and `GPT_6_LUNA` require `reasoningEffort = openai:NONE`, or `apiType = openai:RESPONSES`.
 
+### Step 3 (optional): Configure prompt caching and request settings
+
+These settings apply to every `chat()` and `generate()` call made through the provider, on both the Chat Completions and the Responses API. Settings you leave unset are not sent.
+
+```ballerina
+final ai:ModelProvider openAiModel = check new openai:ModelProvider("openAiApiKey", openai:GPT_5_4,
+    promptCacheKey = "support-agent-v1",
+    promptCacheRetention = openai:EXTENDED,
+    serviceTier = openai:FLEX,
+    timeout = 300
+);
+```
+
+| Parameter | Description |
+|---|---|
+| `promptCacheKey` | A stable key for requests that share a common prompt prefix, which improves prompt-cache hit rates. |
+| `promptCacheRetention` | For models before `gpt-5.6`: `IN_MEMORY` or `EXTENDED`, which keeps cached prefixes for up to 24 hours. When not set, OpenAI picks one based on your organization's data retention settings. `gpt-5.5` and `gpt-5.5-pro` accept only `EXTENDED`. |
+| `promptCacheTtl` | For `gpt-5.6` and later models: `THIRTY_MINUTES` (the default) or `TWELVE_HOURS`. `TWELVE_HOURS` is supported on the Responses API only. |
+| `serviceTier` | `AUTO`, `DEFAULT`, `FLEX`, `SCALE` or `PRIORITY`. `FLEX` is cheaper but slower and may be temporarily unavailable, so use a longer `timeout` and a `retryConfig`. |
+| `safetyIdentifier` | A stable identifier (at most 128 characters) for your application's end user, used by OpenAI to detect abuse. Hash usernames or email addresses before use. |
+
+> **Prompt caching tips.** See OpenAI's [prompt caching guide](https://platform.openai.com/docs/guides/prompt-caching) for current limits.
+> - OpenAI caches prompts of 1024 tokens or more automatically. Caching works on the prompt prefix, so keep static content (system instructions, tool definitions) first and variable content last.
+> - Use one `promptCacheKey` per group of requests that share a prefix. OpenAI recommends keeping each key and prefix combination under about 15 requests per minute.
+> - These settings belong to the provider instance. To use a different `promptCacheKey` or `safetyIdentifier` per end user, create a provider per user.
+> - Not every model supports `EXTENDED` retention or the `FLEX` tier. An unsupported combination is rejected by OpenAI and returned as an `ai:Error`.
+
 ### Step 4: Invoke chat completion
 
 ```ballerina

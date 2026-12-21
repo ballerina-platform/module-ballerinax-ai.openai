@@ -229,7 +229,7 @@ isolated function handleParseResponseError(error chatResponseError) returns erro
 
 isolated function generateLlmResponse(ClientProvider clientProvider, map<string> & readonly headers,
         OPEN_AI_MODEL_NAMES modelType,
-        decimal? temperature, int maxTokens, ReasoningEffort? reasoningEffort,
+        decimal? temperature, int maxTokens, ReasoningEffort? reasoningEffort, RequestOptions requestOptions,
         ai:Prompt prompt, typedesc<json> expectedResponseTypedesc) returns anydata|ai:Error {
     observe:GenerateContentSpan span = observe:createGenerateContentSpan(modelType);
     span.addProvider("openai");
@@ -265,6 +265,7 @@ isolated function generateLlmResponse(ClientProvider clientProvider, map<string>
     if reasoningEffort is ReasoningEffort && supportsReasoning(modelType) {
         request.reasoning_effort = reasoningEffort;
     }
+    applyChatCompletionsOptions(request, requestOptions);
     span.addInputMessages(request.messages.toJson());
     chat:Client|ai:Error llmClient = getChatClient(clientProvider);
     if llmClient is ai:Error {

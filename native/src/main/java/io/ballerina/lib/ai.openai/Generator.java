@@ -45,6 +45,7 @@ public class Generator {
                     modelProvider.get(StringUtils.fromString("temperature")),
                     modelProvider.get(StringUtils.fromString("maxTokens")),
                     modelProvider.get(StringUtils.fromString("reasoning")),
+                    modelProvider.get(StringUtils.fromString("requestOptions")),
                     prompt, expectedResponseTypedesc);
         }
 
@@ -57,6 +58,7 @@ public class Generator {
                 modelProvider.get(StringUtils.fromString("temperature")),
                 modelProvider.get(StringUtils.fromString("maxTokens")),
                 modelProvider.get(StringUtils.fromString("reasoning")),
+                modelProvider.get(StringUtils.fromString("requestOptions")),
                 prompt, expectedResponseTypedesc);
     }
 }
