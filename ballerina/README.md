@@ -39,6 +39,7 @@ Here's how to initialize the Model Provider:
 
 ```ballerina
 import ballerina/ai;
+import ballerina/io;
 import ballerinax/ai.openai;
 
 final ai:ModelProvider openAiModel = check new openai:ModelProvider("openAiApiKey", modelType = openai:GPT_5_5);
@@ -100,7 +101,8 @@ Each `ai:ChatMessageChunk` from `chatAsStream` carries `role` (set on every chun
 reasoning fragment, and/or tool-call fragments, with the finish reason set on the last one.
 Tool-call fragments are correlated by `index`, numbered the same way whichever `apiType` is in
 use. `generateAsStream` only ever streams text, since a partial generation is a valid value only
-for `string`; use `generate` for structured output.
+for `string`; use `generate` for structured output. If the model stops at its token limit or its
+content filter, the text stream ends with an `ai:LlmInvalidGenerationError` after the text received.
 
 OpenAI reports token usage in one more event after the finish reason, and it reaches only the
 observability span, not the chunks. Read the stream to its end, rather than stopping at the finish

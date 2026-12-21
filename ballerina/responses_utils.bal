@@ -40,7 +40,7 @@ isolated function convertToResponsesInput(ai:ChatMessage[]|ai:ChatUserMessage me
     string[] instructionParts = [];
     // Pairs each tool result with the assistant tool call it answers when the caller's
     // messages carry no ids of their own.
-    ToolCallIdRegistry registry = {};
+    ToolCallIdRegistry registry = newToolCallIdRegistry(messages);
 
     foreach ai:ChatMessage message in messages {
         if message is ai:ChatSystemMessage {
@@ -324,19 +324,19 @@ isolated function generateLlmResponseViaResponses(ClientProvider clientProvider,
         return err;
     }
 
-    // Handle non-completed statuses, as `chatViaResponses` does
-    ai:Error? statusError = checkResponseStatus(response);
-    if statusError is ai:Error {
-        span.close(statusError);
-        return statusError;
-    }
-
-    // Record observability
+    // Record observability first: an incomplete response can still report the tokens it used
     span.addResponseId(response.id);
     responses:ResponseUsage? usage = response.usage;
     if usage is responses:ResponseUsage {
         span.addInputTokenCount(usage.input_tokens);
         span.addOutputTokenCount(usage.output_tokens);
+    }
+
+    // Handle non-completed statuses, as `chatViaResponses` does
+    ai:Error? statusError = checkResponseStatus(response);
+    if statusError is ai:Error {
+        span.close(statusError);
+        return statusError;
     }
 
     // Find the function_call output item for getResults

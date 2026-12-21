@@ -15,6 +15,7 @@
 // under the License.
 
 import ballerina/ai;
+import ballerina/http;
 import ballerina/test;
 
 const STREAM_SERVICE_URL = "http://localhost:8081/sse";
@@ -410,12 +411,23 @@ function testResponsesChatStreamDoesNotRetryOtherBadRequests() returns error? {
 
 @test:Config
 function testIsReasoningSummaryRejection() {
-    test:assertTrue(isReasoningSummaryRejection(error ai:LlmConnectionError(
+    test:assertTrue(isReasoningSummaryRejection(streamOpenError(400,
             "The model rejected the streaming request with status 400: Your organization must be verified to generate reasoning summaries.")));
-    test:assertFalse(isReasoningSummaryRejection(error ai:LlmConnectionError(
+    test:assertFalse(isReasoningSummaryRejection(streamOpenError(400,
             "The model rejected the streaming request with status 400: Unsupported parameter")));
-    test:assertFalse(isReasoningSummaryRejection(error ai:LlmConnectionError(
+    test:assertFalse(isReasoningSummaryRejection(streamOpenError(500,
             "The model rejected the streaming request with status 500: summaries unavailable")));
+    // The status is read from the HTTP error, not from the message text.
+    test:assertFalse(isReasoningSummaryRejection(error ai:LlmConnectionError(
+            "The model rejected the streaming request with status 400: reasoning summaries")));
+}
+
+// The error `openSseStream` returns for a rejected request: the HTTP error, with its status, is the cause.
+function streamOpenError(int statusCode, string message) returns ai:Error {
+    http:ClientRequestError|http:RemoteServerError cause = statusCode < 500
+        ? error http:ClientRequestError(message, statusCode = statusCode, headers = {}, body = ())
+        : error http:RemoteServerError(message, statusCode = statusCode, headers = {}, body = ());
+    return error ai:LlmConnectionError(message, cause);
 }
 
 @test:Config
@@ -452,4 +464,123 @@ function testResponsesGenerateAsStreamProjectsTextFragments() returns error? {
             text += fragment;
         };
     test:assertEquals(text, "Hello world");
+}
+
+// A text stream cut off at the token limit yields the text received, then ends with an error rather than
+// passing the partial answer off as complete.
+@test:Config
+function testGenerateAsStreamReportsATruncatedAnswer() returns ai:Error? {
+    ModelProvider model = check chatStreamProvider("cutoff");
+    stream<string, ai:Error?> text = check model->generateAsStream(`Say hello`);
+    string collected = "";
+    ai:Error? result = from string fragment in text
+        do {
+            collected += fragment;
+        };
+    test:assertEquals(collected, "Hello");
+    test:assertTrue(result is ai:LlmInvalidGenerationError,
+            string `expected an incomplete-answer error, got ${result is error ? result.message() : "success"}`);
+}
+
+// A finish reason this connector doesn't know still ends the stream with a finish chunk, instead of
+// failing the chunk.
+@test:Config
+function testChatStreamMapsAnUnknownFinishReasonToOther() returns ai:Error? {
+    ModelProvider model = check chatStreamProvider("newreason");
+    stream<ai:ChatMessageChunk, ai:Error?> chunkStream = check model->chatAsStream({role: ai:USER, content: "Say hello"});
+    ai:ChatMessageChunk[] chunks = check collectChunks(chunkStream);
+    test:assertEquals(finalFinishReason(chunks), ai:OTHER);
+}
+
+// Once the answer and its finish reason are in, an unreadable trailing usage chunk doesn't fail the stream.
+@test:Config
+function testChatStreamKeepsACompletedAnswerDespiteAnUnreadableUsageChunk() returns ai:Error? {
+    ModelProvider model = check chatStreamProvider("lateusage");
+    stream<ai:ChatMessageChunk, ai:Error?> chunkStream = check model->chatAsStream({role: ai:USER, content: "Say hello"});
+    ai:ChatMessageChunk[] chunks = check collectChunks(chunkStream);
+    test:assertEquals(joinContent(chunks), "Hello");
+    test:assertEquals(finalFinishReason(chunks), ai:STOP);
+}
+
+// `null` for absent fields, a choice without a delta, and an empty reasoning fragment are read without error,
+// and the empty fragment isn't passed on as reasoning.
+@test:Config
+function testChatStreamReadsNullFieldsFromCompatibleServers() returns ai:Error? {
+    ModelProvider model = check chatStreamProvider("nulls");
+    stream<ai:ChatMessageChunk, ai:Error?> chunkStream = check model->chatAsStream({role: ai:USER, content: "Say hi"});
+    ai:ChatMessageChunk[] chunks = check collectChunks(chunkStream);
+    test:assertEquals(joinContent(chunks), "Hi");
+    foreach ai:ChatMessageChunk chunk in chunks {
+        test:assertEquals(chunk?.reasoning, ());
+    }
+}
+
+// A refusal isn't an answer: the stream ends with an error that carries it, on both APIs.
+@test:Config {dataProvider: refusalProviders}
+function testStreamedRefusalEndsWithAnError(string apiType) returns error? {
+    ModelProvider model = check (apiType == "responses" ? responsesStreamProvider("refusal") : chatStreamProvider("refusal"));
+    stream<ai:ChatMessageChunk, ai:Error?> chunkStream = check model->chatAsStream({role: ai:USER, content: "Do it"});
+    ai:ChatMessageChunk[]|ai:Error result = collectChunks(chunkStream);
+    if result !is ai:LlmInvalidResponseError {
+        test:assertFail("Expected the refusal to end the stream with an error");
+    }
+    test:assertTrue(result.message().includes("I can't help with that."), result.message());
+}
+
+function refusalProviders() returns map<[string]> => {"chat completions": ["chat"], "responses": ["responses"]};
+
+// `generateAsStream` sends an image prompt as `generate` does, instead of rejecting it.
+@test:Config
+function testGenerateAsStreamSendsImagePrompts() returns error? {
+    ModelProvider model = check chatStreamProvider("capture");
+    ai:ImageDocument image = {content: "https://example.com/cat.png"};
+    stream<string, ai:Error?> text = check model->generateAsStream(`Describe ${image}`);
+    check from string _ in text
+        do {
+        };
+    json request;
+    lock {
+        request = capturedStreamRequest.clone();
+    }
+    json[] content = check (check (<json[]>check request.messages)[0].content).ensureType();
+    test:assertTrue(content.toJsonString().includes("image_url"), content.toJsonString());
+}
+
+// A rejected request's error keeps the status as an HTTP error, and caps a large body in the message.
+@test:Config
+function testChatStreamCapsALargeErrorBody() returns ai:Error? {
+    ModelProvider model = check chatStreamProvider("bigerror");
+    stream<ai:ChatMessageChunk, ai:Error?>|ai:Error result = model->chatAsStream({role: ai:USER, content: "Hi"});
+    if result !is ai:Error {
+        test:assertFail("Expected the 502 to fail");
+    }
+    test:assertTrue(result.message().length() < 400, result.message().length().toString());
+    error? cause = result.cause();
+    test:assertTrue(cause is http:RemoteServerError && cause.detail().statusCode == 502);
+}
+
+// Responses chunks carry the response id, and reasoning summary parts are set apart.
+@test:Config
+function testResponsesStreamCarriesTheIdAndSeparatesSummaryParts() returns ai:Error? {
+    ModelProvider model = check responsesStreamProvider("summaryparts");
+    stream<ai:ChatMessageChunk, ai:Error?> chunkStream = check model->chatAsStream({role: ai:USER, content: "Think"});
+    ai:ChatMessageChunk[] chunks = check collectChunks(chunkStream);
+    string reasoning = "";
+    foreach ai:ChatMessageChunk chunk in chunks {
+        test:assertEquals(chunk?.id, "resp_1");
+        reasoning += chunk?.reasoning ?: "";
+    }
+    test:assertEquals(reasoning, "First.\n\nSecond.");
+}
+
+// A Chat Completions-style error frame on the Responses stream ends it with the message the frame carries.
+@test:Config
+function testResponsesStreamReadsAnErrorFrame() returns ai:Error? {
+    ModelProvider model = check responsesStreamProvider("errorframe");
+    stream<ai:ChatMessageChunk, ai:Error?> chunkStream = check model->chatAsStream({role: ai:USER, content: "Hi"});
+    ai:ChatMessageChunk[]|ai:Error result = collectChunks(chunkStream);
+    if result !is ai:LlmInvalidResponseError {
+        test:assertFail("Expected the error frame to end the stream");
+    }
+    test:assertTrue(result.message().includes("Upstream quota exceeded"), result.message());
 }

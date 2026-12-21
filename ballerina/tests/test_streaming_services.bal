@@ -46,6 +46,74 @@ service /sse on new http:Listener(8081) {
         ]);
     }
 
+    // An answer cut off at the token limit.
+    resource function post cutoff/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","content":"Hello"}`),
+            chatChunkWithFinishReason("length"),
+            "[DONE]"
+        ]);
+    }
+
+    // A finish reason this connector doesn't know.
+    resource function post newreason/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","content":"Hello"}`),
+            chatChunkWithFinishReason("a_new_reason"),
+            "[DONE]"
+        ]);
+    }
+
+    // The whole answer and its finish reason, then a usage chunk this connector can't read: the answer stands.
+    resource function post lateusage/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","content":"Hello"}`),
+            chatChunkWithFinishReason("stop"),
+            string `{"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":"ten"}}`,
+            "[DONE]"
+        ]);
+    }
+
+    // Deltas with `null` for the fields they don't carry, an empty reasoning fragment, a choice without a
+    // delta, and a usage chunk with `null` details, as some OpenAI-compatible servers send.
+    resource function post nulls/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":null,"content":"Hi","tool_calls":null,"function_call":null,"reasoning_content":""}`),
+            string `{"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"index":0,"finish_reason":null}]}`,
+            chatChunkWithFinishReason("stop"),
+            string `{"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":1,` +
+                string `"completion_tokens":1,"total_tokens":2,"completion_tokens_details":null,"prompt_tokens_details":null}}`,
+            "[DONE]"
+        ]);
+    }
+
+    // The model refuses.
+    resource function post refusal/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","refusal":"I can't help "}`),
+            chatChunk(string `{"refusal":"with that."}`),
+            chatChunkWithFinishReason("stop"),
+            "[DONE]"
+        ]);
+    }
+
+    // Records the request, then answers with text: for checking what `generateAsStream` sends.
+    resource function post capture/chat/completions(@http:Payload json payload)
+            returns stream<http:SseEvent, error?>|error {
+        lock {
+            capturedStreamRequest = payload.clone();
+        }
+        return sseEvents([chatChunk(string `{"role":"assistant","content":"Seen"}`), chatChunkWithFinishReason("stop"), "[DONE]"]);
+    }
+
+    // A gateway answers with a large HTML page instead of the API's JSON error.
+    resource function post bigerror/chat/completions() returns http:Response {
+        http:Response response = new;
+        response.statusCode = 502;
+        response.setTextPayload("<html>" + string:'join("", ...from int _ in 0 ..< 1000 select "bad gateway ") + "</html>");
+        return response;
+    }
+
     // Two tool calls streamed in fragments, ending with a `tool_calls` finish reason.
     resource function post tools/chat/completions() returns stream<http:SseEvent, error?>|error {
         return sseEvents([
@@ -153,6 +221,34 @@ service /sse on new http:Listener(8081) {
         ]);
     }
 
+    // A response with an id, and a reasoning summary in two parts.
+    resource function post summaryparts/responses() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            string `{"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}`,
+            string `{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}`,
+            string `{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"First."}`,
+            string `{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}`,
+            string `{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":1,"delta":"Second."}`,
+            string `{"type":"response.output_text.delta","output_index":1,"delta":"Done"}`,
+            responsesCompleted()
+        ]);
+    }
+
+    // The model refuses.
+    resource function post refusal/responses() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            string `{"type":"response.refusal.delta","output_index":0,"delta":"I can't help with that."}`,
+            responsesCompleted()
+        ]);
+    }
+
+    // A gateway sends a Chat Completions-style error frame on the Responses stream.
+    resource function post errorframe/responses() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            string `{"error":{"message":"Upstream quota exceeded","type":"insufficient_quota"}}`
+        ]);
+    }
+
     // A server-side failure reported through the stream rather than the HTTP status.
     resource function post failed/responses() returns stream<http:SseEvent, error?>|error {
         return sseEvents([
@@ -245,6 +341,9 @@ service /sse on new http:Listener(8081) {
 #
 # + payloads - The `data` payloads to emit, in order
 # + return - The event stream the mock endpoint answers with
+// The last request `capture/chat/completions` received.
+isolated json capturedStreamRequest = ();
+
 isolated function sseEvents(string[] payloads) returns stream<http:SseEvent, error?> {
     http:SseEvent[] events = from string payload in payloads
         select {data: payload};
